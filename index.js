@@ -104,11 +104,26 @@ async function removeWorktree(name, branch) {
   }
 }
 
+function listUntrackedFiles(worktree) {
+  const stdOut = exec('git ls-files --other --exclude-standard', {cwd: worktree}).toString();
+  const untrackedFiles = stdOut.split('\n').filter(line => line.trim() !== "");
+  return untrackedFiles;
+}
+
 function enrichWorktrees(trees, mainBranch) {
   return trees.map(tree => {
     const isMain = tree.branch === mainBranch;
-    const updatedFiles = !tree.isBare && !tree.isMain ? getUpdatedFiles(tree.name, mainBranch) : 0;
-    const isSafe = !tree.isBare && !isMain && !updatedFiles.length
+
+    const untrackedFiles = tree.isBare ? [] : listUntrackedFiles(tree.name);
+
+    function listTouchedFiles() {
+      if (untrackedFiles) return untrackedFiles;
+
+      if (tree.isBare || tree.isMain) return  [];
+      return getUpdatedFiles(tree.name, mainBranch);
+    }
+    const touchedFiles = listTouchedFiles();
+    const isSafe = !tree.isBare && !isMain && !touchedFiles.length
     const shortName = tree.name.split('/').slice(-1).join('')
 
     return {
@@ -116,7 +131,7 @@ function enrichWorktrees(trees, mainBranch) {
       isMain,
       isSafe,
       shortName,
-      updatedFiles
+      updatedFiles: touchedFiles
     }
   })
 
