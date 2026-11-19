@@ -30,10 +30,23 @@ function getMainBranch(cwd) {
   return main.slice(2); //Remove first 2 chars "* "
 }
 
+const BRANCH_UPDATE_COOLDOWN_MS = 2_000; // 2 seconds
+const lastBranchUpdates = new Map();
+
 function updateBranch(branchName, force = false) {
+  const lastUpdate = lastBranchUpdates.get(branchName);
+  if (
+    lastUpdate &&
+    (!force || lastUpdate.force) &&
+    performance.now() - lastUpdate.completedAt < BRANCH_UPDATE_COOLDOWN_MS
+  ) {
+    return;
+  }
+
   exec(
     `git fetch origin ${branchName}:${branchName} --update-head-ok ${force ? "-f" : ""} 2>&1`,
   );
+  lastBranchUpdates.set(branchName, { completedAt: performance.now(), force });
 }
 
 function getUpdatedFiles(worktree, mainBranch) {
@@ -128,7 +141,20 @@ function listUntrackedFiles(worktree) {
   return untrackedFiles;
 }
 
-function enrichWorktrees(trees, mainBranch) {
+function enrichWorktrees(
+  trees,
+  mainBranch,
+  { fetch = true, allowStale = false } = {},
+) {
+  if (fetch) {
+    try {
+      updateBranch(mainBranch, true);
+    } catch (err) {
+      if (!allowStale) throw err;
+      console.log(chalk.yellow(`It wasn't possible to fetch "${mainBranch}"`));
+    }
+  }
+
   return trees.map((tree) => {
     const isMain = tree.branch === mainBranch;
     const updatedFiles = tree.isBare
@@ -174,20 +200,12 @@ program
       }
       const mainBranch = getMainBranch(bareTree.name);
 
-      if (opts.fetch && opts.enrich) {
-        try {
-          updateBranch(mainBranch);
-        } catch (err) {
-          console.log(
-            chalk.yellow(`It wasn't possible to fetch "${mainBranch}"`),
-          );
-        }
-      }
-
-      let enriched = wts;
-      if (opts.enrich) {
-        enriched = enrichWorktrees(wts, mainBranch);
-      }
+      const enriched = opts.enrich
+        ? enrichWorktrees(wts, mainBranch, {
+            fetch: opts.fetch,
+            allowStale: true,
+          })
+        : wts;
 
       console.log(chalk.blueBright(`Found ${enriched.length - 1} worktrees:`));
       for (const wt of enriched) {
@@ -224,7 +242,6 @@ program
       throw new Error("This is not a worktree");
     }
     const mainBranch = getMainBranch(bareTree.name);
-    updateBranch(mainBranch, true);
     const enriched = enrichWorktrees(wts, mainBranch);
 
     if (opts.allSafe) {
